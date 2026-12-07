@@ -1,4 +1,5 @@
 import { HttpService } from '@nestjs/axios';
+import { calEngineRequestConfig } from './config/cal-engine.config';
 import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -676,7 +677,7 @@ export class AppService {
   getMetodlogyFromCalEngine(name: string): Observable<AxiosResponse<any>> {
     try {
       let methodologuURL = this.calEngineBaseURl + name;
-      return this.httpService.get(methodologuURL);
+      return this.httpService.get(methodologuURL, calEngineRequestConfig());
     } catch (e) {
     }
   }
