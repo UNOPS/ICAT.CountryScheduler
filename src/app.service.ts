@@ -1,10 +1,11 @@
 import { HttpService } from '@nestjs/axios';
 import { calEngineRequestConfig } from './config/cal-engine.config';
-import { Injectable, Logger } from '@nestjs/common';
+import { pmuRequestConfig } from './config/pmu.config';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AxiosResponse } from 'axios';
-import { Observable, timeout } from 'rxjs';
+import { firstValueFrom, Observable, timeout } from 'rxjs';
 import { Repository } from 'typeorm';
 import { describeError, logStructured } from './shared/structured-log';
 import { Applicability } from './entity/applicability.entity';
@@ -112,10 +113,16 @@ export class AppService {
 
   async manualSynCountryOne(dto: any) {
     await this.SynCountryOne(dto);
-    setTimeout(async () => {
-      await this.syncSectorCountryOne(dto.id);
-    }, 5000)
-
+    // Runs after the response, so it must not reject.
+    setTimeout(() => {
+      this.syncSectorCountryOne(dto.id).catch((error) =>
+        logStructured('ERROR', 'Country sector sync from PMU failed', {
+          component: 'scheduler-sync-country-sector',
+          countryId: dto.id,
+          error: describeError(error),
+        }),
+      );
+    }, 5000);
   }
 
   async manualSynUser() {
@@ -142,49 +149,69 @@ export class AppService {
   }
 
   async syncSectorCountryOne(id: number) {
-    let localMCountrySector = await this.countrySectorRepository.find({ where: { countryId: id } });
-    let Pmu: any;
-
-    await this.getMetodlogyFromPMU('country/country-sector').subscribe(async (m) => {
-      Pmu = m.data.filter((a) => a.countryId == id);
-      localMCountrySector.forEach(async (a) => await this.countrySectorRepository.delete(a.id));
-      Pmu.forEach(async (a) => await this.countrySectorRepository.insert(a));
-    });
+    const localMCountrySector = await this.countrySectorRepository.find({ where: { countryId: id } });
+    const { data } = await firstValueFrom(this.getMetodlogyFromPMU('country/country-sector'));
+    const pmu = data.filter((a) => a.countryId == id);
+    for (const a of localMCountrySector) {
+      await this.countrySectorRepository.delete(a.id);
+    }
+    for (const a of pmu) {
+      await this.countrySectorRepository.insert(a);
+    }
   }
 
   async syncMethodologyOne(dto: Methodology) {
     let meth = await this.methodologyRepository.findOne({ where: { uniqueIdentification: dto.uniqueIdentification } });
+    if (!meth) {
+      throw new NotFoundException('Methodology not found in the country DB');
+    }
     meth.isActive = dto.isActive;
     await this.methodologyRepository.save(meth);
   }
 
   async syncMethodologies(dto: Country) {
     let country = await this.countryRepository.findOne({ where: { id: dto.id } });
-    let pmu;
-    let oldmeth = await this.methodologyRepository.find({ where: { country: country } });
+    if (!country) {
+      throw new NotFoundException('Country not found in the country DB');
+    }
+    const oldmeth = await this.methodologyRepository.find({ where: { country: country } });
 
-    await this.getMetodlogyFromPMU('methodology').subscribe(async (m) => {
-      pmu = m.data.filter((a) => a.country.id == country.id);
-      pmu.map(async (me) => {
+    const { data } = await firstValueFrom(this.getMetodlogyFromPMU('methodology'));
+    const pmu = data.filter((a) => a.country?.id == country.id);
 
-        if (me.uniqueIdentification) {
-          let exsistingItem = await oldmeth.find(
-            (a) => a.uniqueIdentification === me.uniqueIdentification,
-          );
-          if (!exsistingItem) {
-            me.baselineImage = me.method.baselineImage;
-            me.projectImage = me.method.projectImage;
-            me.projectionImage = me.method.projectionImage;
-            me.leakageImage = me.method.leakageImage;
-            me.resultImage = me.method.resultImage;
-            await this.methodologyRepository.insert(me);
-          } else {
-            exsistingItem.isActive = me.isActive
-            await this.methodologyRepository.save(exsistingItem);
-          }
+    let failed = 0;
+    for (const me of pmu) {
+      if (!me.uniqueIdentification) {
+        continue;
+      }
+      try {
+        const exsistingItem = oldmeth.find(
+          (a) => a.uniqueIdentification === me.uniqueIdentification,
+        );
+        if (!exsistingItem) {
+          me.baselineImage = me.method.baselineImage;
+          me.projectImage = me.method.projectImage;
+          me.projectionImage = me.method.projectionImage;
+          me.leakageImage = me.method.leakageImage;
+          me.resultImage = me.method.resultImage;
+          await this.methodologyRepository.insert(me);
+        } else {
+          exsistingItem.isActive = me.isActive;
+          await this.methodologyRepository.save(exsistingItem);
         }
-      });
-    });
+      } catch (error) {
+        failed++;
+        logStructured('ERROR', 'Methodology sync from PMU failed for one row', {
+          component: 'scheduler-sync-methodologies',
+          countryId: country.id,
+          methodology: me.uniqueIdentification,
+          error: describeError(error),
+        });
+      }
+    }
+    if (failed > 0) {
+      throw new Error(`${failed} of ${pmu.length} methodologies failed to sync`);
+    }
   }
 
   async manualSynUserOne(dto: any) {
@@ -673,7 +700,7 @@ export class AppService {
   getMetodlogyFromPMU(name: string): Observable<AxiosResponse<any>> {
     try {
       let methodologuURL = this.pmuBaseURl + name;
-      return this.httpService.get(methodologuURL);
+      return this.httpService.get(methodologuURL, pmuRequestConfig());
     } catch (e) {
     }
   }
