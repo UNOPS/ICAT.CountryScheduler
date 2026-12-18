@@ -90,6 +90,9 @@ The environment variables should be declared as follow:
 | `DATABASE_NAME`       | Database Name              |
 | `PMU_BASE_URL`        | PMU Portal Service API URL |
 | `CAL_ENGINE_BASE_URL` | Calculation Engine API URL |
+| `CAL_ENGINE_API_KEY`  | Key sent to the Calculation Engine |
+| `PMU_SYNC_API_KEY`    | Key required on every route except `GET /`, and sent on pulls from the PMU Portal Service |
+| `PMU_SYNC_API_KEY_PREVIOUS` | Optional old key, still accepted during a rotation |
 
 > (*) Can be used the Database Host or the Database Socket Path depending of the database configuration
 

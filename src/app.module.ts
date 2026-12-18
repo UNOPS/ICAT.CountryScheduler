@@ -1,5 +1,6 @@
 import { HttpModule } from '@nestjs/axios';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { ApiKeyGuard } from './auth/api-key.guard';
 import { AllExceptionsFilter } from './shared/all-exceptions.filter';
 import { databaseConnection } from './config/database.config';
 import { Module } from '@nestjs/common';
@@ -77,6 +78,10 @@ import { UserType } from './entity/user.type.entity';
     HttpModule,
   ],
   controllers: [AppController],
-  providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }, AppService],
+  providers: [
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
+    { provide: APP_GUARD, useClass: ApiKeyGuard },
+    AppService,
+  ],
 })
 export class AppModule { }
