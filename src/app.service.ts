@@ -1,11 +1,12 @@
 import { HttpService } from '@nestjs/axios';
 import { calEngineRequestConfig } from './config/cal-engine.config';
-import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AxiosResponse } from 'axios';
 import { Observable, timeout } from 'rxjs';
 import { Repository } from 'typeorm';
+import { describeError, logStructured } from './shared/structured-log';
 import { Applicability } from './entity/applicability.entity';
 import { Country } from './entity/country.entity';
 import { DefaultValue } from './entity/defaultValue.entity';
@@ -344,7 +345,10 @@ export class AppService {
         }
       });
     }, error => {
-      throw new InternalServerErrorException(error)
+      // Log only: a throw here would not reach anyone. RxJS rethrows it as an
+      // uncaught exception, which exits the process and dumps the Axios config
+      // (with the api-key header) into the logs.
+      logStructured('ERROR', 'User sync from PMU failed', { component: 'scheduler-sync-user', error: describeError(error) });
     });
   }
 
